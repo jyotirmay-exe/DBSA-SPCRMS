@@ -30,7 +30,7 @@ DEFAULT_TEMPLATE = """\
   * { box-sizing: border-box; }
   body {
     font-family: Helvetica, Arial, Liberation Sans, sans-serif;
-    color: #0f172a; font-size: 10pt; line-height: 1.5;
+    color: #0f172a; font-size: 10pt; line-height: 1.2;
     margin: 0; padding: 0;
   }
 
@@ -140,28 +140,25 @@ DEFAULT_TEMPLATE = """\
 
 <h2>Clinical Remarks</h2>
 <table style="width:100%; border-collapse:collapse; border: 0.5pt solid #e2e8f0; background-color:#fafafa;">
-  <tr><td style="height:22pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
-  <tr><td style="height:22pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
-  <tr><td style="height:22pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
-  <tr><td style="height:22pt; padding-left:8pt;">&nbsp;</td></tr>
+  <tr><td style="height:18pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
+  <tr><td style="height:18pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
+  <tr><td style="height:18pt; padding-left:8pt;">&nbsp;</td></tr>
 </table>
 
 <h2>Report Authorization</h2>
-<table class="auth">
+<table style="width:100%; border-collapse:collapse; page-break-inside:auto;">
   <tr>
-    <td class="auth-cell">
+    <td style="width:48%; border: 0.5pt solid #e2e8f0; background-color:#fafafa; padding: 8pt 10pt; vertical-align:top;">
       <div class="auth-lbl">Ordered By</div>
       <div class="auth-name">{{ ordered_by_name }}</div>
-      <div class="auth-date">Date: {{ ordered_at }}</div>
-      <br><br>
+      <div class="auth-date" style="padding-bottom:20pt;">Date: {{ ordered_at }}</div>
       <div class="sig-line"><span class="sig-lbl">Signature</span></div>
     </td>
-    <td class="auth-gap"></td>
-    <td class="auth-cell">
+    <td style="width:4%;"></td>
+    <td style="width:48%; border: 0.5pt solid #e2e8f0; background-color:#fafafa; padding: 8pt 10pt; vertical-align:top;">
       <div class="auth-lbl">Result Entered By</div>
       <div class="auth-name">{{ entered_by_name }}</div>
-      <div class="auth-date">Date: {{ entered_at }}</div>
-      <br><br>
+      <div class="auth-date" style="padding-bottom:20pt;">Date: {{ entered_at }}</div>
       <div class="sig-line"><span class="sig-lbl">Signature</span></div>
     </td>
   </tr>
@@ -366,17 +363,14 @@ def _render_pdf(html_str: str) -> bytes:
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
-@router.get("/template", response_class=PlainTextResponse)
+@router.get("/template")
 async def get_template_source(current_user: CurrentUser = Depends(get_current_user)):
-    """Return the raw Jinja2 HTML template stored in the DB."""
     pool = await get_pool()
-    tpl = await _get_template(pool)
-    return PlainTextResponse(tpl, media_type="text/plain; charset=utf-8")
+    return {"content": await _get_template(pool)}
 
 
-@router.get("/template/preview", response_class=HTMLResponse)
+@router.get("/template/preview")
 async def preview_template(current_user: CurrentUser = Depends(get_current_user)):
-    """Render the template with dummy data and return as HTML (browser-viewable)."""
     pool = await get_pool()
     tpl = await _get_template(pool)
     dummy_ctx = {
@@ -394,7 +388,7 @@ async def preview_template(current_user: CurrentUser = Depends(get_current_user)
     }
     env = Environment(loader=BaseLoader())
     html = env.from_string(tpl).render(**dummy_ctx)
-    return HTMLResponse(html)
+    return {"content": html}
 
 
 @router.post("/generate/{investigation_id}", status_code=201)

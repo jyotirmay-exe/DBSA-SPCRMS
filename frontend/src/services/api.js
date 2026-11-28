@@ -124,8 +124,8 @@ export const ecgAPI = {
 export const labReportsAPI = {
   generate: (investigationId) => api.post(`/lab-reports/generate/${investigationId}`),
   fetchBlob: (docId) => api.get(`/lab-reports/${docId}/data`, { responseType: 'blob' }),
-  getTemplatePreview: () => api.get('/lab-reports/template/preview', { responseType: 'text' }),
-  getTemplateSource: () => api.get('/lab-reports/template', { responseType: 'text' }),
+  getTemplatePreview: () => api.get('/lab-reports/template/preview'),
+  getTemplateSource: () => api.get('/lab-reports/template'),
 }
 
 export default api

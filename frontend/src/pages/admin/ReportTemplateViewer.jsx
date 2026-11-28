@@ -13,7 +13,7 @@ export default function ReportTemplateViewer() {
       labReportsAPI.getTemplatePreview(),
       labReportsAPI.getTemplateSource(),
     ]).then(([preview, source]) => {
-      setHtml({ preview: preview.data, source: source.data })
+      setHtml({ preview: preview.data.content, source: source.data.content })
     }).catch(e => setError(e.message)).finally(() => setLoading(false))
   }, [])
 
