@@ -120,4 +120,10 @@ export const ecgAPI = {
   delete: (id) => api.delete(`/ecg-records/${id}`),
 }
 
+// ── Lab Reports ───────────────────────────────────────────────────────────────
+export const labReportsAPI = {
+  generate: (investigationId) => api.post(`/lab-reports/generate/${investigationId}`),
+  fetchBlob: (docId) => api.get(`/lab-reports/${docId}/data`, { responseType: 'blob' }),
+}
+
 export default api

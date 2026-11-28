@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { labInvestigationsAPI, labResultsAPI } from '../../services/api'
+import { labReportsAPI } from '../../services/api'
 import Breadcrumb from '../../components/Breadcrumb'
 import PatientMediaViewer from '../shared/PatientMediaViewer'
 
@@ -14,6 +15,8 @@ export default function LabInvestigationDetail() {
   const [investigation, setInvestigation] = useState(null)
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [generating, setGenerating] = useState(false)
+  const [reportDocId, setReportDocId] = useState(null)
 
   useEffect(() => {
     Promise.all([
@@ -91,6 +94,45 @@ export default function LabInvestigationDetail() {
       {investigation.patient_id && (
         <div className="bg-white border border-slate-200 rounded-lg p-5 mt-6">
           <PatientMediaViewer patientId={investigation.patient_id} />
+        </div>
+      )}
+
+      {investigation.status === 'Completed' && result && (
+        <div className="mt-6 flex items-center gap-4">
+          <button
+            disabled={generating}
+            onClick={async () => {
+              setGenerating(true)
+              try {
+                const { data } = await labReportsAPI.generate(parseInt(id))
+                setReportDocId(data.doc_id)
+              } catch {
+                alert('Report generation failed.')
+              } finally {
+                setGenerating(false)
+              }
+            }}
+            className="bg-slate-700 hover:bg-slate-800 text-white px-5 py-2 rounded text-sm font-medium transition-colors disabled:opacity-50"
+          >
+            {generating ? 'Generating PDF…' : 'Generate Lab Report'}
+          </button>
+
+          {reportDocId && (
+            <button
+              onClick={async () => {
+                const r = await labReportsAPI.fetchBlob(reportDocId)
+                const url = URL.createObjectURL(r.data)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = `lab_report_${id}.pdf`
+                a.click()
+                URL.revokeObjectURL(url)
+              }}
+              className="border border-slate-300 text-slate-700 hover:bg-slate-50 px-5 py-2 rounded text-sm transition-colors"
+            >
+              Download PDF
+            </button>
+          )}
         </div>
       )}
     </div>
