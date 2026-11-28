@@ -8,12 +8,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from reportlab.lib.colors import HexColor
-from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.platypus import (
-    HRFlowable, Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+    HRFlowable, Image as RLImage, PageBreak, Paragraph,
+    SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,79 +25,103 @@ from app.db import get_pool
 
 router = APIRouter(prefix="/lab-reports", tags=["lab-reports"])
 
-_SLATE = HexColor("#475569")
-_RED   = HexColor("#dc2626")
-_GREEN = HexColor("#16a34a")
+_DARK    = HexColor("#0f172a")
+_SLATE   = HexColor("#475569")
+_LIGHT   = HexColor("#94a3b8")
+_RED     = HexColor("#dc2626")
+_GREEN   = HexColor("#16a34a")
+_BORDER  = HexColor("#e2e8f0")
+
+PAGE_W = A4[0] - 4 * cm   # usable width at 2cm margins each side
 
 
 def _build_pdf(inv: dict, result: dict, images: list, ecgs: list) -> bytes:
     styles = getSampleStyleSheet()
 
-    title_s  = ParagraphStyle("t",  parent=styles["Title"],    fontSize=18, spaceAfter=4,  textColor=HexColor("#0f172a"))
-    sub_s    = ParagraphStyle("s",  parent=styles["Normal"],   fontSize=10, textColor=_SLATE)
-    h2_s     = ParagraphStyle("h2", parent=styles["Heading2"], fontSize=12, textColor=HexColor("#0f172a"), spaceBefore=14, spaceAfter=4)
-    normal   = styles["Normal"]
-    small_s  = ParagraphStyle("sm", parent=normal, fontSize=8,  textColor=_SLATE)
-    cap_s    = ParagraphStyle("cp", parent=normal, fontSize=8,  textColor=_SLATE)
-    foot_s   = ParagraphStyle("ft", parent=normal, fontSize=7,  textColor=_SLATE, alignment=TA_CENTER)
+    title_s = ParagraphStyle("tt", parent=styles["Title"],   fontSize=20, spaceAfter=2,  textColor=_DARK, leading=24)
+    sub_s   = ParagraphStyle("sb", parent=styles["Normal"],  fontSize=10, spaceAfter=0,  textColor=_SLATE)
+    h2_s    = ParagraphStyle("h2", parent=styles["Heading2"],fontSize=11, spaceBefore=16, spaceAfter=6, textColor=_DARK)
+    norm    = styles["Normal"]
+    small_s = ParagraphStyle("sm", parent=norm, fontSize=8,  textColor=_SLATE, spaceAfter=2)
+    cap_s   = ParagraphStyle("cp", parent=norm, fontSize=8,  textColor=_LIGHT, spaceAfter=4, alignment=TA_CENTER)
+    foot_s  = ParagraphStyle("ft", parent=norm, fontSize=7,  textColor=_LIGHT, alignment=TA_CENTER)
+    pg_hd_s = ParagraphStyle("ph", parent=styles["Title"],   fontSize=16, spaceAfter=6, textColor=_DARK, alignment=TA_CENTER)
 
-    def _tbl(data, col_widths):
-        t = Table(data, colWidths=col_widths)
+    def _info_table(data):
+        t = Table(data, colWidths=[3.5*cm, 7*cm, 3*cm, 3.5*cm])
         t.setStyle(TableStyle([
-            ("FONTSIZE",    (0, 0), (-1, -1), 9),
-            ("FONTNAME",    (0, 0), (0, -1),  "Helvetica-Bold"),
-            ("FONTNAME",    (2, 0), (2, -1),  "Helvetica-Bold"),
-            ("TEXTCOLOR",   (0, 0), (0, -1),  _SLATE),
-            ("TEXTCOLOR",   (2, 0), (2, -1),  _SLATE),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("FONTSIZE",      (0, 0), (-1, -1), 9),
+            ("FONTNAME",      (0, 0), (0, -1),  "Helvetica-Bold"),
+            ("FONTNAME",      (2, 0), (2, -1),  "Helvetica-Bold"),
+            ("TEXTCOLOR",     (0, 0), (0, -1),  _SLATE),
+            ("TEXTCOLOR",     (2, 0), (2, -1),  _SLATE),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING",    (0, 0), (-1, -1), 1),
         ]))
         return t
 
+    def _footer():
+        return [
+            Spacer(1, 0.5*cm),
+            HRFlowable(width="100%", thickness=0.5, color=_BORDER),
+            Paragraph(f'SPCRMS  ·  Generated {datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")}', foot_s),
+        ]
+
     story = []
 
-    # ── Header ────────────────────────────────────────────────────────────────
+    # ══════════════════════════════════════════════════════════════════════════
+    # PAGE 1 — Details & Result
+    # ══════════════════════════════════════════════════════════════════════════
     story.append(Paragraph("SPCRMS Laboratory Report", title_s))
-    story.append(Paragraph("Smart Patient & Clinical Record Management System", sub_s))
-    story.append(HRFlowable(width="100%", thickness=1, color=_SLATE, spaceAfter=10))
+    story.append(Paragraph("Smart Patient &amp; Clinical Record Management System", sub_s))
+    story.append(HRFlowable(width="100%", thickness=1.5, color=_DARK, spaceAfter=12))
 
-    # ── Patient ───────────────────────────────────────────────────────────────
-    story.append(Paragraph("Patient Details", h2_s))
-    story.append(_tbl([
-        ["Patient",    inv.get("patient_name", ""),        "Gender",     inv.get("gender", "")],
-        ["DOB",        str(inv.get("date_of_birth", "")),  "Patient ID", str(inv.get("patient_id", ""))],
-    ], [3*cm, 7*cm, 3*cm, 4*cm]))
+    story.append(Paragraph("Patient", h2_s))
+    story.append(_info_table([
+        ["Name",   inv.get("patient_name", ""),       "Gender",     inv.get("gender", "")],
+        ["DOB",    str(inv.get("date_of_birth", "")), "Patient ID", str(inv.get("patient_id", ""))],
+    ]))
 
-    # ── Investigation ─────────────────────────────────────────────────────────
     story.append(Paragraph("Investigation", h2_s))
-    story.append(_tbl([
-        ["Test",       inv.get("test_name", ""),           "Type",    inv.get("test_type", "")],
-        ["Ordered By", inv.get("ordered_by_name", ""),     "Date",    str(inv.get("ordered_at", ""))[:10]],
-        ["Status",     inv.get("status", ""),              "Appt #",  str(inv.get("appointment_id", ""))],
-    ], [3*cm, 7*cm, 3*cm, 4*cm]))
+    story.append(_info_table([
+        ["Test",       inv.get("test_name", ""),          "Type",    inv.get("test_type", "")],
+        ["Ordered By", inv.get("ordered_by_name", ""),    "Date",    str(inv.get("ordered_at", ""))[:10]],
+        ["Status",     inv.get("status", ""),             "Appt #",  str(inv.get("appointment_id", ""))],
+    ]))
 
-    # ── Result ────────────────────────────────────────────────────────────────
     story.append(Paragraph("Result", h2_s))
-    rv = result.get("result_value", "")
-    unit = result.get("unit") or ""
+
+    rv   = result.get("result_value", "")
+    unit = (result.get("unit") or "").strip().lstrip("-").strip()
+    ref  = result.get("reference_range") or ""
+    is_abnormal = result.get("result_status") == "Abnormal"
+    status_color = _RED if is_abnormal else _GREEN
+
     story.append(Paragraph(
-        f'<b>{rv}</b>{"  <font color=\"#64748b\">" + unit + "</font>" if unit else ""}',
-        ParagraphStyle("rv", parent=normal, fontSize=14),
+        f'<b>{rv}</b>' + (f'  <font color="#94a3b8" size="11">{unit}</font>' if unit else ""),
+        ParagraphStyle("rv", parent=norm, fontSize=15, spaceAfter=4, textColor=_DARK),
     ))
-    if result.get("reference_range"):
-        story.append(Paragraph(f'Reference: {result["reference_range"]}', small_s))
-    status_color = _RED if result.get("result_status") == "Abnormal" else _GREEN
+    if ref:
+        story.append(Paragraph(f'Reference range:  {ref}', small_s))
     story.append(Paragraph(
         f'Status: <b>{result.get("result_status", "")}</b>',
-        ParagraphStyle("rs", parent=normal, fontSize=10, textColor=status_color),
+        ParagraphStyle("rs", parent=norm, fontSize=10, spaceAfter=2, textColor=status_color),
     ))
     story.append(Paragraph(
-        f'Entered by: {result.get("entered_by_name", "")}  ·  {str(result.get("entered_at", ""))[:10]}',
+        f'Entered by {result.get("entered_by_name", "")}  ·  {str(result.get("entered_at", ""))[:10]}',
         small_s,
     ))
 
-    # ── Medical Images ────────────────────────────────────────────────────────
+    story += _footer()
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # PAGE 2 — Medical Images
+    # ══════════════════════════════════════════════════════════════════════════
+    story.append(PageBreak())
+    story.append(Paragraph("Medical Images", pg_hd_s))
+    story.append(HRFlowable(width="100%", thickness=1, color=_BORDER, spaceAfter=16))
+
     if images:
-        story.append(Paragraph("Medical Images", h2_s))
         for img_row in images:
             meta = img_row.get("metadata") or {}
             if isinstance(meta, str):
@@ -104,16 +129,28 @@ def _build_pdf(inv: dict, result: dict, images: list, ecgs: list) -> bytes:
             raw = img_row.get("image_data")
             if raw:
                 try:
-                    rl_img = RLImage(io.BytesIO(bytes(raw)), width=12*cm, height=9*cm, kind="proportional")
-                    story.append(Paragraph(meta.get("file_name", "X-Ray"), cap_s))
-                    story.append(rl_img)
-                    story.append(Spacer(1, 0.3*cm))
-                except Exception:
-                    story.append(Paragraph(f'[Image: {meta.get("file_name", "unavailable")}]', normal))
+                    rl_img = RLImage(io.BytesIO(bytes(raw)), width=PAGE_W, height=PAGE_W * 1.1, kind="proportional")
+                    # center via single-cell table
+                    t = Table([[rl_img]], colWidths=[PAGE_W])
+                    t.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER")]))
+                    story.append(t)
+                    story.append(Paragraph(meta.get("file_name", "Medical Image"), cap_s))
+                    story.append(Spacer(1, 0.4*cm))
+                except Exception as exc:
+                    story.append(Paragraph(f'[Image unavailable: {exc}]', norm))
+    else:
+        story.append(Paragraph("No medical images attached to this investigation.", small_s))
 
-    # ── ECG ───────────────────────────────────────────────────────────────────
+    story += _footer()
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # PAGE 3 — ECG
+    # ══════════════════════════════════════════════════════════════════════════
+    story.append(PageBreak())
+    story.append(Paragraph("ECG Recording", pg_hd_s))
+    story.append(HRFlowable(width="100%", thickness=1, color=_BORDER, spaceAfter=16))
+
     if ecgs:
-        story.append(Paragraph("ECG Recording", h2_s))
         for ecg_row in ecgs:
             meta = ecg_row.get("metadata") or {}
             if isinstance(meta, str):
@@ -122,8 +159,7 @@ def _build_pdf(inv: dict, result: dict, images: list, ecgs: list) -> bytes:
             if raw:
                 try:
                     times, mvs = [], []
-                    reader = csv_mod.reader(bytes(raw).decode("utf-8").splitlines())
-                    for i, row_v in enumerate(reader):
+                    for i, row_v in enumerate(csv_mod.reader(bytes(raw).decode("utf-8").splitlines())):
                         if i == 0:
                             continue
                         if len(row_v) >= 2:
@@ -134,47 +170,44 @@ def _build_pdf(inv: dict, result: dict, images: list, ecgs: list) -> bytes:
                                 continue
 
                     if times:
-                        fig, ax = plt.subplots(figsize=(12, 2.5))
-                        ax.plot(times, mvs, linewidth=0.6, color="#34d399")
-                        ax.set_xlabel("Time (s)", fontsize=8, color="white")
-                        ax.set_ylabel("Lead II (mV)", fontsize=8, color="white")
+                        fig, ax = plt.subplots(figsize=(14, 3.5))
+                        ax.plot(times, mvs, linewidth=0.7, color="#34d399")
+                        ax.set_xlabel("Time (s)", fontsize=9, color="white")
+                        ax.set_ylabel("Lead II (mV)", fontsize=9, color="white")
                         ax.set_title(
-                            f'ECG Lead II  ·  {meta.get("sample_rate", "")} Hz  ·  {meta.get("duration_sec", "")}s',
-                            fontsize=9, color="white",
+                            f'Lead II  ·  {meta.get("sample_rate", "")} Hz  ·  {meta.get("duration_sec", "")} s  ·  Source: {meta.get("source", "N/A")}',
+                            fontsize=10, color="white", pad=8,
                         )
                         ax.set_facecolor("#0f172a")
                         fig.patch.set_facecolor("#1e293b")
-                        ax.tick_params(colors="white", labelsize=7)
-                        for spine in ax.spines.values():
-                            spine.set_color("#475569")
+                        ax.tick_params(colors="#94a3b8", labelsize=8)
+                        for sp in ax.spines.values():
+                            sp.set_color("#334155")
+                        ax.grid(True, color="#1e3a5f", linewidth=0.4, alpha=0.6)
                         ecg_buf = io.BytesIO()
-                        fig.savefig(ecg_buf, format="png", dpi=120, bbox_inches="tight",
+                        fig.savefig(ecg_buf, format="png", dpi=130, bbox_inches="tight",
                                     facecolor=fig.get_facecolor())
                         plt.close(fig)
                         ecg_buf.seek(0)
-                        story.append(Paragraph(meta.get("original_file", meta.get("file_name", "ECG")), cap_s))
-                        story.append(RLImage(ecg_buf, width=15*cm, height=3.8*cm))
-                        story.append(Spacer(1, 0.2*cm))
+                        story.append(Paragraph(meta.get("original_file", meta.get("file_name", "")), cap_s))
+                        story.append(RLImage(ecg_buf, width=PAGE_W, height=PAGE_W * 0.26))
+                        story.append(Spacer(1, 0.4*cm))
                 except Exception as exc:
-                    story.append(Paragraph(f'[ECG chart unavailable: {exc}]', normal))
+                    story.append(Paragraph(f'[ECG chart unavailable: {exc}]', norm))
 
             leads = meta.get("leads_available")
             leads_str = ", ".join(leads) if isinstance(leads, list) else str(leads or "")
             story.append(Paragraph(
+                f'Sample rate: {meta.get("sample_rate", "")} Hz  ·  '
+                f'Duration: {meta.get("duration_sec", "")} s  ·  '
                 f'Source: {meta.get("source", "N/A")}  ·  '
-                f'{meta.get("sample_rate", "")} Hz  ·  '
-                f'{meta.get("duration_sec", "")}s  ·  '
-                f'Leads: {leads_str}',
-                ParagraphStyle("ecgm", parent=normal, fontSize=7, textColor=_SLATE),
+                f'Leads available: {leads_str}',
+                small_s,
             ))
+    else:
+        story.append(Paragraph("No ECG recordings attached to this investigation.", small_s))
 
-    # ── Footer ────────────────────────────────────────────────────────────────
-    story.append(Spacer(1, 1*cm))
-    story.append(HRFlowable(width="100%", thickness=0.5, color=_SLATE))
-    story.append(Paragraph(
-        f'Generated by SPCRMS  ·  {datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")}',
-        foot_s,
-    ))
+    story += _footer()
 
     buf = io.BytesIO()
     SimpleDocTemplate(
@@ -182,6 +215,7 @@ def _build_pdf(inv: dict, result: dict, images: list, ecgs: list) -> bytes:
         rightMargin=2*cm, leftMargin=2*cm, topMargin=2*cm, bottomMargin=2*cm,
     ).build(story)
     return buf.getvalue()
+
 
 
 @router.post("/generate/{investigation_id}", status_code=201)
