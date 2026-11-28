@@ -111,6 +111,9 @@ export const ecgAPI = {
   upload: (formData) => api.post('/ecg-records/upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   }),
+  uploadWfdb: (formData) => api.post('/ecg-records/upload-wfdb', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
   listByPatient: (patientId) => api.get('/ecg-records', { params: { patient_id: patientId } }),
   get: (id) => api.get(`/ecg-records/${id}`),
   fetchBlob: (id) => api.get(`/ecg-records/${id}/data`, { responseType: 'blob' }),

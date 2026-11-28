@@ -1,5 +1,9 @@
+import csv
 import io
 import json
+import os
+import shutil
+import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -62,7 +66,80 @@ async def upload_ecg(
     return result
 
 
-@router.get("", response_model=list[ECGRecordOut])
+@router.post("/upload-wfdb", response_model=ECGRecordOut, status_code=201)
+async def upload_wfdb(
+    patient_id: int = Form(...),
+    appointment_id: Optional[int] = Form(None),
+    hea_file: UploadFile = File(...),
+    dat_file: UploadFile = File(...),
+    current_user: CurrentUser = Depends(require_role("admin", "lab_technician")),
+):
+    try:
+        import wfdb
+    except ImportError:
+        raise HTTPException(500, "wfdb library not installed on server")
+
+    if not (hea_file.filename or "").endswith(".hea"):
+        raise HTTPException(400, "hea_file must be a .hea file")
+    if not (dat_file.filename or "").endswith(".dat"):
+        raise HTTPException(400, "dat_file must be a .dat file")
+
+    hea_data = await hea_file.read()
+    dat_data = await dat_file.read()
+    if len(dat_data) > _MAX_BYTES:
+        raise HTTPException(400, "DAT file exceeds 5 MB limit")
+
+    stem = hea_file.filename[:-4]
+    tmpdir = tempfile.mkdtemp()
+    try:
+        with open(os.path.join(tmpdir, hea_file.filename), "wb") as f:
+            f.write(hea_data)
+        with open(os.path.join(tmpdir, dat_file.filename), "wb") as f:
+            f.write(dat_data)
+        rec = wfdb.rdrecord(os.path.join(tmpdir, stem))
+    finally:
+        shutil.rmtree(tmpdir)
+
+    lead_index = rec.sig_name.index("II") if "II" in rec.sig_name else 0
+    lead2 = rec.p_signal[:, lead_index]
+    interval_ms = 1000.0 / rec.fs
+    duration_sec = round(rec.sig_len / rec.fs, 2)
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["time_ms", "lead_II_mV"])
+    for i, v in enumerate(lead2):
+        w.writerow([round(i * interval_ms, 2), round(float(v), 4)])
+    csv_data = buf.getvalue().encode()
+
+    meta = {
+        "file_name": stem + "_lead2.csv",
+        "mime_type": "text/csv",
+        "file_size_bytes": len(csv_data),
+        "sample_rate": rec.fs,
+        "duration_sec": duration_sec,
+        "lead_count": 1,
+        "source": "PhysioNet WFDB",
+        "original_file": hea_file.filename,
+        "leads_available": rec.sig_name,
+    }
+    pool = await get_pool()
+    if not await pool.fetchval("SELECT 1 FROM patient WHERE patient_id = $1", patient_id):
+        raise HTTPException(404, "Patient not found")
+
+    row = await pool.fetchrow(
+        """
+        INSERT INTO ecg_audio_record (patient_id, appointment_id, record_data, metadata)
+        VALUES ($1, $2, $3, $4)
+        RETURNING record_id, patient_id, appointment_id, metadata, recorded_at
+        """,
+        patient_id, appointment_id, csv_data, json.dumps(meta),
+    )
+    result = dict(row)
+    result["metadata"] = json.loads(result["metadata"]) if isinstance(result["metadata"], str) else result["metadata"]
+    p = await pool.fetchrow("SELECT full_name FROM patient WHERE patient_id = $1", patient_id)
+    result["patient_name"] = p["full_name"] if p else None
+    return result
 async def list_ecg(
     patient_id: Optional[int] = None,
     current_user: CurrentUser = Depends(get_current_user),

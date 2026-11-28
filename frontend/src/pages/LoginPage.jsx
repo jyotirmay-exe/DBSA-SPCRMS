@@ -10,6 +10,15 @@ const ROLE_HOME = {
   patient: '/patient/dashboard',
 }
 
+const QUICK_LOGINS = [
+  { label: 'Admin',     email: 'admin@hospital.com' },
+  { label: 'Doctor',    email: 'ananya.rao@hospital.com' },
+  { label: 'Lab Tech',  email: 'suresh.babu@hospital.com' },
+  { label: 'Patient',   email: 'ravi.iyer@example.com' },
+]
+
+const DEMO_PASSWORD = 'Test@1234'
+
 export default function LoginPage() {
   const { login } = useAuth()
   const { dark, toggle } = useTheme()
@@ -44,6 +53,23 @@ export default function LoginPage() {
           <button onClick={toggle} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs mt-1">
             {dark ? '☀' : '☾'}
           </button>
+        </div>
+
+        {/* Quick-fill demo buttons */}
+        <div className="mb-5">
+          <p className="text-xs text-slate-400 mb-2 uppercase tracking-wide">Quick login</p>
+          <div className="grid grid-cols-4 gap-1.5">
+            {QUICK_LOGINS.map(({ label, email }) => (
+              <button
+                key={email}
+                type="button"
+                onClick={() => { setEmail(email); setPassword(DEMO_PASSWORD); setError('') }}
+                className="text-xs py-1.5 px-1 rounded border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
