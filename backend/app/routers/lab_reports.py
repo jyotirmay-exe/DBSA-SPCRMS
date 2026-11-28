@@ -9,7 +9,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from jinja2 import Environment, BaseLoader
-from weasyprint import HTML as WeasyHTML
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
@@ -355,6 +354,7 @@ async def _get_template(pool) -> str:
 
 
 def _render_pdf(html_str: str) -> bytes:
+    from weasyprint import HTML as WeasyHTML
     return WeasyHTML(string=html_str).write_pdf()
 
 
