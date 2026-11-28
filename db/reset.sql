@@ -255,15 +255,15 @@ INSERT INTO prescription (diagnosis_id, patient_id, medication_name, dosage, fre
 (4, 4, 'Levothyroxine',             '50 mcg',  'Once daily (AM)', '90 days',  'Take 30 min before breakfast'),
 (5, 5, 'Metformin',                 '500 mg',  'Twice daily',     '90 days',  'With meals');
 
-INSERT INTO laboratory_investigation (appointment_id, patient_id, ordered_by, test_name, test_type, status) VALUES
-(1, 1, 1, 'Lipid Profile',                   'Biochemistry',  'Completed'),
-(2, 2, 1, 'Complete Blood Count',            'Haematology',   'Completed'),
-(3, 3, 2, 'ECG',                             'Cardiology',    'Completed'),
-(4, 4, 3, 'Thyroid Panel (TSH, T3, T4)',     'Endocrinology', 'Completed'),
-(5, 5, 2, 'Fasting Blood Sugar',             'Biochemistry',  'Completed'),
-(5, 5, 2, 'HbA1c',                           'Biochemistry',  'Completed'),
-(6, 1, 2, 'Echocardiogram',                  'Cardiology',    'Pending'),
-(7, 2, 3, 'HbA1c',                           'Biochemistry',  'Pending');
+INSERT INTO laboratory_investigation (appointment_id, patient_id, ordered_by, test_name, test_type, status, ordered_at) VALUES
+(1, 1, 1, 'Lipid Profile',                   'Biochemistry',  'Completed', '2026-10-01 09:15:00+05:30'),
+(2, 2, 1, 'Complete Blood Count',            'Haematology',   'Completed', '2026-10-01 10:20:00+05:30'),
+(3, 3, 2, 'ECG',                             'Cardiology',    'Completed', '2026-10-02 11:10:00+05:30'),
+(4, 4, 3, 'Thyroid Panel (TSH, T3, T4)',     'Endocrinology', 'Completed', '2026-10-03 09:45:00+05:30'),
+(5, 5, 2, 'Fasting Blood Sugar',             'Biochemistry',  'Completed', '2026-10-03 14:15:00+05:30'),
+(5, 5, 2, 'HbA1c',                           'Biochemistry',  'Completed', '2026-10-03 14:15:00+05:30'),
+(6, 1, 2, 'Echocardiogram',                  'Cardiology',    'Pending',   '2026-10-05 10:05:00+05:30'),
+(7, 2, 3, 'HbA1c',                           'Biochemistry',  'Pending',   '2026-10-06 11:35:00+05:30');
 
 INSERT INTO lab_result (investigation_id, result_value, unit, reference_range, result_status, entered_by) VALUES
 (1, '220',                              'mg/dL',                      '< 200 mg/dL',                              'Abnormal', 4),

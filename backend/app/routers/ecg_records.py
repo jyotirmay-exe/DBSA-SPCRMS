@@ -157,6 +157,9 @@ async def upload_wfdb(
     p = await pool.fetchrow("SELECT full_name FROM patient WHERE patient_id = $1", patient_id)
     result["patient_name"] = p["full_name"] if p else None
     return result
+
+
+@router.get("", response_model=list[ECGRecordOut])
 async def list_ecg(
     patient_id: Optional[int] = None,
     current_user: CurrentUser = Depends(get_current_user),
