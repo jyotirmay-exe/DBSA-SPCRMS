@@ -14,6 +14,7 @@ const NAV = {
     { label: 'Diagnoses', to: '/admin/diagnoses' },
     { label: 'Prescriptions', to: '/admin/prescriptions' },
     { label: 'Lab Investigations', to: '/admin/lab-investigations' },
+    { label: 'Report Template', to: '/admin/report-template' },
     { divider: true },
     { label: 'Notifications', to: '/notifications', badge: true },
   ],

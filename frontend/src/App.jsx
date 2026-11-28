@@ -20,6 +20,7 @@ import AdminPrescriptions from './pages/admin/AdminPrescriptions'
 import AdminPrescriptionDetail from './pages/admin/AdminPrescriptionDetail'
 import AdminLabInvestigations from './pages/admin/AdminLabInvestigations'
 import AdminLabInvestigationDetail from './pages/admin/AdminLabInvestigationDetail'
+import ReportTemplateViewer from './pages/admin/ReportTemplateViewer'
 
 import DoctorDashboard from './pages/doctor/DoctorDashboard'
 import AppointmentList from './pages/doctor/AppointmentList'
@@ -143,6 +144,11 @@ export default function App() {
           <Route path="/admin/lab-investigations/:id" element={
             <ProtectedRoute roles={['admin']}>
               <Layout><AdminLabInvestigationDetail /></Layout>
+            </ProtectedRoute>
+          } />
+          <Route path="/admin/report-template" element={
+            <ProtectedRoute roles={['admin']}>
+              <Layout><ReportTemplateViewer /></Layout>
             </ProtectedRoute>
           } />
 

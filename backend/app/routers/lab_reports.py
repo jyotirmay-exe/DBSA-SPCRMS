@@ -41,7 +41,7 @@ DEFAULT_TEMPLATE = """\
   hr.thick { border: none; border-top: 2pt solid #0f172a; margin: 0 0 14pt 0; }
   hr.thin  { border: none; border-top: 0.5pt solid #e2e8f0; margin: 10pt 0; }
 
-  h2 { font-size: 11pt; font-weight: bold; color: #0f172a; margin: 18pt 0 8pt 0; }
+  h2 { font-size: 11pt; font-weight: bold; color: #0f172a; margin: 8pt 0 4pt 0; }
 
   table.info { width: 100%; border-collapse: collapse; }
   table.info td { padding: 3pt 0 4pt 0; font-size: 9pt; vertical-align: top; }
@@ -68,7 +68,7 @@ DEFAULT_TEMPLATE = """\
   .auth-lbl  { font-size: 8pt; color: #94a3b8; }
   .auth-name { font-size: 10pt; font-weight: bold; color: #0f172a; margin: 2pt 0; }
   .auth-date { font-size: 8.5pt; color: #475569; }
-  .sig-line  { border-top: 0.5pt solid #475569; margin-top: 18pt; padding-top: 2pt; }
+  .sig-line  { border-top: 0.5pt solid #475569; padding-top: 2pt; padding-bottom: 0; margin-top: 0; }
   .sig-lbl   { font-size: 8pt; color: #94a3b8; }
 
   .footer    { font-size: 7pt; color: #94a3b8; text-align: center; margin-top: 10pt; }
@@ -139,12 +139,12 @@ DEFAULT_TEMPLATE = """\
 </table>
 
 <h2>Clinical Remarks</h2>
-<div class="remarks-box">
-  <div class="remarks-line"></div>
-  <div class="remarks-line"></div>
-  <div class="remarks-line"></div>
-  <div class="remarks-line"></div>
-</div>
+<table style="width:100%; border-collapse:collapse; border: 0.5pt solid #e2e8f0; background-color:#fafafa;">
+  <tr><td style="height:22pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
+  <tr><td style="height:22pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
+  <tr><td style="height:22pt; border-bottom:0.3pt solid #e2e8f0; padding-left:8pt;">&nbsp;</td></tr>
+  <tr><td style="height:22pt; padding-left:8pt;">&nbsp;</td></tr>
+</table>
 
 <h2>Report Authorization</h2>
 <table class="auth">
@@ -153,6 +153,7 @@ DEFAULT_TEMPLATE = """\
       <div class="auth-lbl">Ordered By</div>
       <div class="auth-name">{{ ordered_by_name }}</div>
       <div class="auth-date">Date: {{ ordered_at }}</div>
+      <br><br>
       <div class="sig-line"><span class="sig-lbl">Signature</span></div>
     </td>
     <td class="auth-gap"></td>
@@ -160,6 +161,7 @@ DEFAULT_TEMPLATE = """\
       <div class="auth-lbl">Result Entered By</div>
       <div class="auth-name">{{ entered_by_name }}</div>
       <div class="auth-date">Date: {{ entered_at }}</div>
+      <br><br>
       <div class="sig-line"><span class="sig-lbl">Signature</span></div>
     </td>
   </tr>
@@ -365,7 +367,7 @@ def _render_pdf(html_str: str) -> bytes:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 @router.get("/template", response_class=PlainTextResponse)
-async def get_template_source(current_user: CurrentUser = Depends(require_role("admin"))):
+async def get_template_source(current_user: CurrentUser = Depends(get_current_user)):
     """Return the raw Jinja2 HTML template stored in the DB."""
     pool = await get_pool()
     tpl = await _get_template(pool)
@@ -373,7 +375,7 @@ async def get_template_source(current_user: CurrentUser = Depends(require_role("
 
 
 @router.get("/template/preview", response_class=HTMLResponse)
-async def preview_template(current_user: CurrentUser = Depends(require_role("admin"))):
+async def preview_template(current_user: CurrentUser = Depends(get_current_user)):
     """Render the template with dummy data and return as HTML (browser-viewable)."""
     pool = await get_pool()
     tpl = await _get_template(pool)
