@@ -180,7 +180,9 @@ DEFAULT_TEMPLATE = """\
       <tr>
         <td class="lbl">Modality</td><td>{{ img.modality }}</td>
         <td class="lbl">Body Part</td><td>{{ img.body_part }}</td>
-        <td class="lbl">File</td><td>{{ img.file_name }}</td>
+      </tr>
+      <tr>
+        <td class="lbl">File</td><td style="width:65%;">{{ img.file_name }}</td>
         <td class="lbl">Size</td><td>{{ img.size_kb }} KB</td>
       </tr>
     </table>
