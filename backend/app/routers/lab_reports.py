@@ -354,8 +354,12 @@ async def _get_template(pool) -> str:
 
 
 def _render_pdf(html_str: str) -> bytes:
-    from weasyprint import HTML as WeasyHTML
-    return WeasyHTML(string=html_str).write_pdf()
+    from xhtml2pdf import pisa
+    buf = io.BytesIO()
+    result = pisa.CreatePDF(src=html_str, dest=buf)
+    if result.err:
+        raise RuntimeError(f"xhtml2pdf error: {result.err}")
+    return buf.getvalue()
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
