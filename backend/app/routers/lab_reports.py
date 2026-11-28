@@ -1,3 +1,4 @@
+import base64
 import csv as csv_mod
 import io
 import json
@@ -7,318 +8,387 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from reportlab.lib.colors import HexColor
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import cm
-from reportlab.platypus import (
-    HRFlowable, Image as RLImage, PageBreak, Paragraph,
-    SimpleDocTemplate, Spacer, Table, TableStyle,
-)
+from jinja2 import Environment, BaseLoader
+from weasyprint import HTML as WeasyHTML
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 
 from app.auth import CurrentUser, get_current_user, require_role
 from app.db import get_pool
 
 router = APIRouter(prefix="/lab-reports", tags=["lab-reports"])
 
-_DARK    = HexColor("#0f172a")
-_SLATE   = HexColor("#475569")
-_LIGHT   = HexColor("#94a3b8")
-_RED     = HexColor("#dc2626")
-_GREEN   = HexColor("#16a34a")
-_BORDER  = HexColor("#e2e8f0")
+# ── Default HTML/Jinja2 template ──────────────────────────────────────────────
+# Stored in DB (report_template table); this is the in-code fallback.
+DEFAULT_TEMPLATE = """\
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 2cm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: Helvetica, Arial, Liberation Sans, sans-serif;
+    color: #0f172a; font-size: 10pt; line-height: 1.5;
+    margin: 0; padding: 0;
+  }
 
-PAGE_W = A4[0] - 4 * cm   # usable width at 2cm margins each side
+  .page-break { page-break-before: always; }
+
+  .report-title    { font-size: 20pt; font-weight: bold; text-align: center; margin: 0 0 2pt 0; }
+  .report-subtitle { font-size: 10pt; color: #475569; text-align: center; margin: 0 0 10pt 0; }
+  hr.thick { border: none; border-top: 2pt solid #0f172a; margin: 0 0 14pt 0; }
+  hr.thin  { border: none; border-top: 0.5pt solid #e2e8f0; margin: 10pt 0; }
+
+  h2 { font-size: 11pt; font-weight: bold; color: #0f172a; margin: 18pt 0 8pt 0; }
+
+  table.info { width: 100%; border-collapse: collapse; }
+  table.info td { padding: 3pt 0 4pt 0; font-size: 9pt; vertical-align: top; }
+  table.info td.lbl { font-weight: bold; color: #475569; width: 22%; }
+  table.info td.val { width: 28%; }
+
+  table.result-card { width: 100%; border-collapse: collapse; border: 0.5pt solid #e2e8f0; }
+  .result-accent { width: 7pt; background-color: {{ '#dc2626' if is_abnormal else '#16a34a' }}; }
+  .result-body   { background-color: #f8fafc; padding: 10pt 12pt; }
+  .rv      { font-size: 12pt; font-weight: bold; color: #0f172a; margin-bottom: 4pt; }
+  .unit    { font-size: 10pt; color: #94a3b8; }
+  .ref     { font-size: 8.5pt; color: #475569; margin-bottom: 3pt; }
+  .rs      { font-size: 10pt; font-weight: bold;
+             color: {{ '#dc2626' if is_abnormal else '#16a34a' }}; margin-bottom: 2pt; }
+  .entered { font-size: 8.5pt; color: #475569; }
+
+  .remarks-box  { border: 0.5pt solid #e2e8f0; background-color: #fafafa; }
+  .remarks-line { height: 1cm; border-bottom: 0.3pt solid #e2e8f0; padding-left: 8pt; }
+
+  table.auth { width: 100%; border-collapse: collapse; }
+  .auth-cell { width: 48%; border: 0.5pt solid #e2e8f0;
+               background-color: #fafafa; padding: 8pt 10pt; vertical-align: top; }
+  .auth-gap  { width: 4%; }
+  .auth-lbl  { font-size: 8pt; color: #94a3b8; }
+  .auth-name { font-size: 10pt; font-weight: bold; color: #0f172a; margin: 2pt 0; }
+  .auth-date { font-size: 8.5pt; color: #475569; }
+  .sig-line  { border-top: 0.5pt solid #475569; margin-top: 18pt; padding-top: 2pt; }
+  .sig-lbl   { font-size: 8pt; color: #94a3b8; }
+
+  .footer    { font-size: 7pt; color: #94a3b8; text-align: center; margin-top: 10pt; }
+
+  .pg-title  { font-size: 16pt; font-weight: bold; text-align: center; margin: 0 0 6pt 0; }
+
+  .img-wrap     { text-align: center; margin-bottom: 8pt; }
+  .img-wrap img { max-width: 100%; max-height: 22cm; }
+
+  table.img-meta { width: 100%; border-collapse: collapse;
+                   background-color: #f8fafc; border: 0.5pt solid #e2e8f0; }
+  table.img-meta td { padding: 4pt 8pt; font-size: 8pt; }
+  table.img-meta td.lbl { color: #94a3b8; font-weight: bold; width: 12%; }
+
+  .ecg-wrap     { margin-bottom: 8pt; }
+  .ecg-wrap img { width: 100%; }
+  .ecg-meta     { font-size: 8pt; color: #475569; margin-top: 4pt; }
+  .caption      { font-size: 8pt; color: #94a3b8; text-align: center; margin-bottom: 4pt; }
+  .empty-note   { color: #94a3b8; font-size: 9pt; }
+</style>
+</head>
+<body>
+
+<!-- PAGE 1 — Details & Result -->
+<div class="report-title">SPCRMS Laboratory Report</div>
+<div class="report-subtitle">Smart Patient &amp; Clinical Record Management System</div>
+<hr class="thick">
+
+<h2>Patient</h2>
+<table class="info">
+  <tr>
+    <td class="lbl">Name</td><td class="val">{{ patient_name }}</td>
+    <td class="lbl">Gender</td><td class="val">{{ gender }}</td>
+  </tr>
+  <tr>
+    <td class="lbl">DOB</td><td class="val">{{ date_of_birth }}</td>
+    <td class="lbl">Patient ID</td><td class="val">{{ patient_id }}</td>
+  </tr>
+</table>
+
+<h2>Investigation</h2>
+<table class="info">
+  <tr>
+    <td class="lbl">Test</td><td class="val">{{ test_name }}</td>
+    <td class="lbl">Type</td><td class="val">{{ test_type }}</td>
+  </tr>
+  <tr>
+    <td class="lbl">Ordered By</td><td class="val">{{ ordered_by_name }}</td>
+    <td class="lbl">Date</td><td class="val">{{ ordered_at }}</td>
+  </tr>
+  <tr>
+    <td class="lbl">Status</td><td class="val">{{ status }}</td>
+    <td class="lbl">Appt #</td><td class="val">{{ appointment_id }}</td>
+  </tr>
+</table>
+
+<h2>Result</h2>
+<table class="result-card">
+  <tr>
+    <td class="result-accent"></td>
+    <td class="result-body">
+      <div class="rv">{{ result_value }}{% if unit %} <span class="unit">{{ unit }}</span>{% endif %}</div>
+      {% if reference_range %}<div class="ref">Reference range: {{ reference_range }}</div>{% endif %}
+      <div class="rs">Status: {{ result_status }}</div>
+      <div class="entered">Entered by {{ entered_by_name }} &middot; {{ entered_at }}</div>
+    </td>
+  </tr>
+</table>
+
+<h2>Clinical Remarks</h2>
+<div class="remarks-box">
+  <div class="remarks-line"></div>
+  <div class="remarks-line"></div>
+  <div class="remarks-line"></div>
+  <div class="remarks-line"></div>
+</div>
+
+<h2>Report Authorization</h2>
+<table class="auth">
+  <tr>
+    <td class="auth-cell">
+      <div class="auth-lbl">Ordered By</div>
+      <div class="auth-name">{{ ordered_by_name }}</div>
+      <div class="auth-date">Date: {{ ordered_at }}</div>
+      <div class="sig-line"><span class="sig-lbl">Signature</span></div>
+    </td>
+    <td class="auth-gap"></td>
+    <td class="auth-cell">
+      <div class="auth-lbl">Result Entered By</div>
+      <div class="auth-name">{{ entered_by_name }}</div>
+      <div class="auth-date">Date: {{ entered_at }}</div>
+      <div class="sig-line"><span class="sig-lbl">Signature</span></div>
+    </td>
+  </tr>
+</table>
+
+<div class="footer">SPCRMS &middot; Generated {{ generated_at }}</div>
+
+<!-- PAGE 2 — Medical Images -->
+<div class="page-break">
+  <div class="pg-title">Medical Images</div>
+  <hr class="thin">
+
+  {% if images %}
+    {% for img in images %}
+    <div class="img-wrap">
+      <img src="data:{{ img.mime_type }};base64,{{ img.base64_data }}">
+    </div>
+    <table class="img-meta">
+      <tr>
+        <td class="lbl">Modality</td><td>{{ img.modality }}</td>
+        <td class="lbl">Body Part</td><td>{{ img.body_part }}</td>
+        <td class="lbl">File</td><td>{{ img.file_name }}</td>
+        <td class="lbl">Size</td><td>{{ img.size_kb }} KB</td>
+      </tr>
+    </table>
+    <br>
+    {% endfor %}
+  {% else %}
+    <p class="empty-note">No medical images attached to this investigation.</p>
+  {% endif %}
+
+  <div class="footer">SPCRMS &middot; Generated {{ generated_at }}</div>
+</div>
+
+<!-- PAGE 3 — ECG -->
+<div class="page-break">
+  <div class="pg-title">ECG Recording</div>
+  <hr class="thin">
+
+  {% if ecg_charts %}
+    {% for ecg in ecg_charts %}
+    <div class="ecg-wrap">
+      <div class="caption">{{ ecg.file_name }}</div>
+      <img src="data:image/png;base64,{{ ecg.base64_png }}">
+      <div class="ecg-meta">
+        Sample rate: {{ ecg.sample_rate }} Hz &middot; Duration: {{ ecg.duration_sec }} s
+        &middot; Source: {{ ecg.source }} &middot; Leads: {{ ecg.leads }}
+      </div>
+    </div>
+    <br>
+    {% endfor %}
+  {% else %}
+    <p class="empty-note">No ECG recordings attached to this investigation.</p>
+  {% endif %}
+
+  <div class="footer">SPCRMS &middot; Generated {{ generated_at }}</div>
+</div>
+
+</body>
+</html>
+"""
 
 
-def _build_pdf(inv: dict, result: dict, images: list, ecgs: list) -> bytes:
-    styles = getSampleStyleSheet()
+# ── Helpers ───────────────────────────────────────────────────────────────────
 
-    title_s  = ParagraphStyle("tt", parent=styles["Title"],   fontSize=20, spaceAfter=2,  textColor=_DARK, leading=24)
-    sub_s    = ParagraphStyle("sb", parent=styles["Normal"],  fontSize=10, spaceAfter=0,  textColor=_SLATE)
-    h2_s     = ParagraphStyle("h2", parent=styles["Heading2"],fontSize=11, spaceBefore=18, spaceAfter=8, textColor=_DARK)
-    norm     = styles["Normal"]
-    small_s  = ParagraphStyle("sm", parent=norm, fontSize=8.5, textColor=_SLATE, spaceAfter=3)
-    cap_s    = ParagraphStyle("cp", parent=norm, fontSize=8,   textColor=_LIGHT, spaceAfter=4, alignment=TA_CENTER)
-    foot_s   = ParagraphStyle("ft", parent=norm, fontSize=7,   textColor=_LIGHT, alignment=TA_CENTER)
-    pg_hd_s  = ParagraphStyle("ph", parent=styles["Title"],   fontSize=16, spaceAfter=6, textColor=_DARK, alignment=TA_CENTER)
-    label_s  = ParagraphStyle("lb", parent=norm, fontSize=8,   textColor=_LIGHT, spaceAfter=1)
-    meta_s   = ParagraphStyle("mt", parent=norm, fontSize=8,   textColor=_SLATE, spaceAfter=2)
+def _ecg_to_base64(ecg_row: dict) -> str | None:
+    raw = ecg_row.get("record_data")
+    if not raw:
+        return None
+    try:
+        times, mvs = [], []
+        for i, row_v in enumerate(csv_mod.reader(bytes(raw).decode("utf-8").splitlines())):
+            if i == 0:
+                continue
+            if len(row_v) >= 2:
+                try:
+                    times.append(float(row_v[0]) / 1000)
+                    mvs.append(float(row_v[1]))
+                except ValueError:
+                    continue
+        if not times:
+            return None
+        meta = ecg_row.get("metadata") or {}
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        fig, ax = plt.subplots(figsize=(14, 3.5))
+        ax.plot(times, mvs, linewidth=0.7, color="#34d399")
+        ax.set_xlabel("Time (s)", fontsize=9, color="white")
+        ax.set_ylabel("Lead II (mV)", fontsize=9, color="white")
+        ax.set_title(
+            f'Lead II  ·  {meta.get("sample_rate", "")} Hz'
+            f'  ·  {meta.get("duration_sec", "")} s'
+            f'  ·  Source: {meta.get("source", "N/A")}',
+            fontsize=10, color="white", pad=8,
+        )
+        ax.set_facecolor("#0f172a")
+        fig.patch.set_facecolor("#1e293b")
+        ax.tick_params(colors="#94a3b8", labelsize=8)
+        for sp in ax.spines.values():
+            sp.set_color("#334155")
+        ax.grid(True, color="#1e3a5f", linewidth=0.4, alpha=0.6)
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=130, bbox_inches="tight", facecolor=fig.get_facecolor())
+        plt.close(fig)
+        buf.seek(0)
+        return base64.b64encode(buf.read()).decode()
+    except Exception:
+        return None
 
-    def _info_table(data):
-        t = Table(data, colWidths=[3.5*cm, 7*cm, 3*cm, 3.5*cm])
-        t.setStyle(TableStyle([
-            ("FONTSIZE",      (0, 0), (-1, -1), 9),
-            ("FONTNAME",      (0, 0), (0, -1),  "Helvetica-Bold"),
-            ("FONTNAME",      (2, 0), (2, -1),  "Helvetica-Bold"),
-            ("TEXTCOLOR",     (0, 0), (0, -1),  _SLATE),
-            ("TEXTCOLOR",     (2, 0), (2, -1),  _SLATE),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
-            ("TOPPADDING",    (0, 0), (-1, -1), 3),
-        ]))
-        return t
 
-    def _footer():
-        return [
-            Spacer(1, 0.5*cm),
-            HRFlowable(width="100%", thickness=0.5, color=_BORDER),
-            Paragraph(f'SPCRMS  ·  Generated {datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")}', foot_s),
-        ]
-
-    story = []
-
-    # ══════════════════════════════════════════════════════════════════════════
-    # PAGE 1 — Details & Result
-    # ══════════════════════════════════════════════════════════════════════════
-    story.append(Paragraph("SPCRMS Laboratory Report", title_s))
-    story.append(Paragraph("Smart Patient &amp; Clinical Record Management System", sub_s))
-    story.append(HRFlowable(width="100%", thickness=1.5, color=_DARK, spaceAfter=14))
-
-    story.append(Paragraph("Patient", h2_s))
-    story.append(_info_table([
-        ["Name",   inv.get("patient_name", ""),       "Gender",     inv.get("gender", "")],
-        ["DOB",    str(inv.get("date_of_birth", "")), "Patient ID", str(inv.get("patient_id", ""))],
-    ]))
-
-    story.append(Paragraph("Investigation", h2_s))
-    story.append(_info_table([
-        ["Test",       inv.get("test_name", ""),          "Type",    inv.get("test_type", "")],
-        ["Ordered By", inv.get("ordered_by_name", ""),    "Date",    str(inv.get("ordered_at", ""))[:10]],
-        ["Status",     inv.get("status", ""),             "Appt #",  str(inv.get("appointment_id", ""))],
-    ]))
-
-    story.append(Paragraph("Result", h2_s))
-
-    rv   = result.get("result_value", "")
+def _build_context(inv: dict, result: dict, images: list, ecgs: list) -> dict:
     unit = (result.get("unit") or "").strip().lstrip("-").strip()
-    ref  = result.get("reference_range") or ""
-    is_abnormal = result.get("result_status") == "Abnormal"
-    status_color = _RED if is_abnormal else _GREEN
 
-    # Result card: colored left-accent bar + light background
-    rv_text = f'<b>{rv}</b>' + (f'  <font color="#94a3b8" size="10">{unit}</font>' if unit else "")
-    ref_line = Paragraph(f'Reference range:  {ref}', small_s) if ref else Spacer(1, 1)
-    status_line = Paragraph(
-        f'Status: <b>{result.get("result_status", "")}</b>',
-        ParagraphStyle("rs", parent=norm, fontSize=10, textColor=status_color, spaceAfter=2),
-    )
-    entered_line = Paragraph(
-        f'Entered by {result.get("entered_by_name", "")}  ·  {str(result.get("entered_at", ""))[:10]}',
-        small_s,
-    )
-    result_inner = Table(
-        [[Paragraph(rv_text, ParagraphStyle("rv", parent=norm, fontSize=12, spaceAfter=6, textColor=_DARK))],
-         [ref_line], [status_line], [entered_line]],
-        colWidths=[PAGE_W - 0.5*cm],
-    )
-    result_inner.setStyle(TableStyle([
-        ("LEFTPADDING",   (0, 0), (-1, -1), 10),
-        ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
-        ("TOPPADDING",    (0, 0), (0, 0),   10),
-        ("BOTTOMPADDING", (0, -1), (-1, -1), 10),
-        ("BOTTOMPADDING", (0, 0), (-1, -2), 0),
-        ("TOPPADDING",    (0, 1), (-1, -1), 0),
-    ]))
-    result_card = Table(
-        [["", result_inner]],
-        colWidths=[0.4*cm, PAGE_W - 0.4*cm],
-    )
-    result_card.setStyle(TableStyle([
-        ("BACKGROUND",    (0, 0), (0, -1),  status_color),
-        ("BACKGROUND",    (1, 0), (1, -1),  HexColor("#f8fafc")),
-        ("BOX",           (0, 0), (-1, -1), 0.5, _BORDER),
-        ("TOPPADDING",    (0, 0), (-1, -1), 0),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-        ("LEFTPADDING",   (0, 0), (0, -1),  0),
-        ("RIGHTPADDING",  (0, 0), (0, -1),  0),
-        ("LEFTPADDING",   (1, 0), (1, -1),  0),
-        ("RIGHTPADDING",  (1, 0), (1, -1),  0),
-    ]))
-    story.append(result_card)
+    img_ctx = []
+    for img_row in images:
+        meta = img_row.get("metadata") or {}
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        raw = img_row.get("image_data")
+        if raw:
+            img_ctx.append({
+                "base64_data": base64.b64encode(bytes(raw)).decode(),
+                "mime_type":   meta.get("mime_type", "image/jpeg"),
+                "file_name":   meta.get("file_name", "image"),
+                "modality":    meta.get("modality", "X-Ray"),
+                "body_part":   meta.get("body_part", "—"),
+                "size_kb":     round((meta.get("file_size_bytes") or 0) / 1024, 1),
+            })
 
-    # Clinical remarks box — blank space for physician notes
-    story.append(Paragraph("Clinical Remarks", h2_s))
-    remarks = Table(
-        [[""], [""], [""], [""]],
-        colWidths=[PAGE_W],
-        rowHeights=[1*cm, 1*cm, 1*cm, 1*cm],
-    )
-    remarks.setStyle(TableStyle([
-        ("BOX",           (0, 0), (-1, -1), 0.5, _BORDER),
-        ("LINEBELOW",     (0, 0), (-1, -2), 0.3, _BORDER),
-        ("BACKGROUND",    (0, 0), (-1, -1), HexColor("#fafafa")),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 8),
-    ]))
-    story.append(remarks)
-
-    # Authorization block at the bottom of page 1
-    story.append(Paragraph("Report Authorization", h2_s))
-    auth = Table(
-        [
-            [Paragraph("Ordered By", label_s), "", Paragraph("Result Entered By", label_s), ""],
-            [
-                Paragraph(f'<b>{inv.get("ordered_by_name", "")}</b>', ParagraphStyle("an", parent=norm, fontSize=10, textColor=_DARK)),
-                "",
-                Paragraph(f'<b>{result.get("entered_by_name", "")}</b>', ParagraphStyle("an2", parent=norm, fontSize=10, textColor=_DARK)),
-                "",
-            ],
-            [
-                Paragraph(f'Date: {str(inv.get("ordered_at", ""))[:10]}', small_s), "",
-                Paragraph(f'Date: {str(result.get("entered_at", ""))[:10]}', small_s), "",
-            ],
-            [
-                HRFlowable(width="100%", thickness=0.5, color=_SLATE), "",
-                HRFlowable(width="100%", thickness=0.5, color=_SLATE), "",
-            ],
-            [Paragraph("Signature", label_s), "", Paragraph("Signature", label_s), ""],
-        ],
-        colWidths=[7*cm, 1*cm, 7*cm, PAGE_W - 15*cm],
-    )
-    auth.setStyle(TableStyle([
-        ("BOX",           (0, 0), (0, -1), 0.5, _BORDER),
-        ("BOX",           (2, 0), (2, -1), 0.5, _BORDER),
-        ("BACKGROUND",    (0, 0), (0, -1), HexColor("#fafafa")),
-        ("BACKGROUND",    (2, 0), (2, -1), HexColor("#fafafa")),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 10),
-        ("RIGHTPADDING",  (0, 0), (-1, -1), 10),
-        ("TOPPADDING",    (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
-    ]))
-    story.append(auth)
-
-    story += _footer()
-
-    # ══════════════════════════════════════════════════════════════════════════
-    # PAGE 2 — Medical Images
-    # ══════════════════════════════════════════════════════════════════════════
-    story.append(PageBreak())
-    story.append(Paragraph("Medical Images", pg_hd_s))
-    story.append(HRFlowable(width="100%", thickness=1, color=_BORDER, spaceAfter=16))
-
-    if images:
-        for img_row in images:
-            meta = img_row.get("metadata") or {}
-            if isinstance(meta, str):
-                meta = json.loads(meta)
-            raw = img_row.get("image_data")
-            if raw:
-                try:
-                    rl_img = RLImage(io.BytesIO(bytes(raw)), width=PAGE_W, height=PAGE_W * 1.1, kind="proportional")
-                    t = Table([[rl_img]], colWidths=[PAGE_W])
-                    t.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER")]))
-                    story.append(t)
-                    story.append(Spacer(1, 0.3*cm))
-                except Exception as exc:
-                    story.append(Paragraph(f'[Image unavailable: {exc}]', norm))
-
-            # Metadata table below image
-            size_kb = round((meta.get("file_size_bytes") or 0) / 1024, 1)
-            img_meta = Table(
-                [
-                    [
-                        Paragraph("Modality", label_s), Paragraph(meta.get("modality", "X-Ray"), meta_s),
-                        Paragraph("Body Part", label_s), Paragraph(meta.get("body_part", "—"), meta_s),
-                    ],
-                    [
-                        Paragraph("File", label_s), Paragraph(meta.get("file_name", "—"), meta_s),
-                        Paragraph("Size", label_s), Paragraph(f'{size_kb} KB', meta_s),
-                    ],
-                ],
-                colWidths=[2.5*cm, 7*cm, 2.5*cm, PAGE_W - 12*cm],
-            )
-            img_meta.setStyle(TableStyle([
-                ("BACKGROUND",    (0, 0), (-1, -1), HexColor("#f8fafc")),
-                ("BOX",           (0, 0), (-1, -1), 0.5, _BORDER),
-                ("FONTSIZE",      (0, 0), (-1, -1), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                ("TOPPADDING",    (0, 0), (-1, -1), 4),
-                ("LEFTPADDING",   (0, 0), (-1, -1), 8),
-            ]))
-            story.append(img_meta)
-            story.append(Spacer(1, 0.4*cm))
-    else:
-        story.append(Paragraph("No medical images attached to this investigation.", small_s))
-
-    story += _footer()
-
-    # ══════════════════════════════════════════════════════════════════════════
-    # PAGE 3 — ECG
-    # ══════════════════════════════════════════════════════════════════════════
-    story.append(PageBreak())
-    story.append(Paragraph("ECG Recording", pg_hd_s))
-    story.append(HRFlowable(width="100%", thickness=1, color=_BORDER, spaceAfter=16))
-
-    if ecgs:
-        for ecg_row in ecgs:
-            meta = ecg_row.get("metadata") or {}
-            if isinstance(meta, str):
-                meta = json.loads(meta)
-            raw = ecg_row.get("record_data")
-            if raw:
-                try:
-                    times, mvs = [], []
-                    for i, row_v in enumerate(csv_mod.reader(bytes(raw).decode("utf-8").splitlines())):
-                        if i == 0:
-                            continue
-                        if len(row_v) >= 2:
-                            try:
-                                times.append(float(row_v[0]) / 1000)
-                                mvs.append(float(row_v[1]))
-                            except ValueError:
-                                continue
-
-                    if times:
-                        fig, ax = plt.subplots(figsize=(14, 3.5))
-                        ax.plot(times, mvs, linewidth=0.7, color="#34d399")
-                        ax.set_xlabel("Time (s)", fontsize=9, color="white")
-                        ax.set_ylabel("Lead II (mV)", fontsize=9, color="white")
-                        ax.set_title(
-                            f'Lead II  ·  {meta.get("sample_rate", "")} Hz  ·  {meta.get("duration_sec", "")} s  ·  Source: {meta.get("source", "N/A")}',
-                            fontsize=10, color="white", pad=8,
-                        )
-                        ax.set_facecolor("#0f172a")
-                        fig.patch.set_facecolor("#1e293b")
-                        ax.tick_params(colors="#94a3b8", labelsize=8)
-                        for sp in ax.spines.values():
-                            sp.set_color("#334155")
-                        ax.grid(True, color="#1e3a5f", linewidth=0.4, alpha=0.6)
-                        ecg_buf = io.BytesIO()
-                        fig.savefig(ecg_buf, format="png", dpi=130, bbox_inches="tight",
-                                    facecolor=fig.get_facecolor())
-                        plt.close(fig)
-                        ecg_buf.seek(0)
-                        story.append(Paragraph(meta.get("original_file", meta.get("file_name", "")), cap_s))
-                        story.append(RLImage(ecg_buf, width=PAGE_W, height=PAGE_W * 0.26))
-                        story.append(Spacer(1, 0.4*cm))
-                except Exception as exc:
-                    story.append(Paragraph(f'[ECG chart unavailable: {exc}]', norm))
-
+    ecg_ctx = []
+    for ecg_row in ecgs:
+        meta = ecg_row.get("metadata") or {}
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        b64 = _ecg_to_base64(ecg_row)
+        if b64:
             leads = meta.get("leads_available")
-            leads_str = ", ".join(leads) if isinstance(leads, list) else str(leads or "")
-            story.append(Paragraph(
-                f'Sample rate: {meta.get("sample_rate", "")} Hz  ·  '
-                f'Duration: {meta.get("duration_sec", "")} s  ·  '
-                f'Source: {meta.get("source", "N/A")}  ·  '
-                f'Leads available: {leads_str}',
-                small_s,
-            ))
-    else:
-        story.append(Paragraph("No ECG recordings attached to this investigation.", small_s))
+            ecg_ctx.append({
+                "base64_png":  b64,
+                "file_name":   meta.get("original_file", meta.get("file_name", "ECG")),
+                "sample_rate": meta.get("sample_rate", ""),
+                "duration_sec":meta.get("duration_sec", ""),
+                "source":      meta.get("source", "N/A"),
+                "leads":       ", ".join(leads) if isinstance(leads, list) else str(leads or ""),
+            })
 
-    story += _footer()
+    return {
+        "patient_name":    inv.get("patient_name", ""),
+        "gender":          inv.get("gender", ""),
+        "date_of_birth":   str(inv.get("date_of_birth", "")),
+        "patient_id":      str(inv.get("patient_id", "")),
+        "test_name":       inv.get("test_name", ""),
+        "test_type":       inv.get("test_type", ""),
+        "ordered_by_name": inv.get("ordered_by_name", ""),
+        "ordered_at":      str(inv.get("ordered_at", ""))[:10],
+        "status":          inv.get("status", ""),
+        "appointment_id":  str(inv.get("appointment_id", "")),
+        "result_value":    result.get("result_value", ""),
+        "unit":            unit,
+        "reference_range": result.get("reference_range") or "",
+        "result_status":   result.get("result_status", ""),
+        "entered_by_name": result.get("entered_by_name", ""),
+        "entered_at":      str(result.get("entered_at", ""))[:10],
+        "is_abnormal":     result.get("result_status") == "Abnormal",
+        "images":          img_ctx,
+        "ecg_charts":      ecg_ctx,
+        "generated_at":    datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+    }
 
-    buf = io.BytesIO()
-    SimpleDocTemplate(
-        buf, pagesize=A4,
-        rightMargin=2*cm, leftMargin=2*cm, topMargin=2*cm, bottomMargin=2*cm,
-    ).build(story)
-    return buf.getvalue()
 
+async def _get_template(pool) -> str:
+    try:
+        row = await pool.fetchrow(
+            "SELECT html_content FROM report_template WHERE is_active = TRUE ORDER BY template_id DESC LIMIT 1"
+        )
+        if row and row["html_content"] != "__PENDING_PYTHON_SEED__":
+            return row["html_content"]
+        # upsert the real template so future calls read from DB
+        if row:
+            await pool.execute(
+                "UPDATE report_template SET html_content = $1 WHERE template_id = $2",
+                DEFAULT_TEMPLATE, row["template_id"],
+            )
+        else:
+            await pool.execute(
+                "INSERT INTO report_template (name, description, html_content) VALUES ($1,$2,$3)",
+                "Default", "Standard 3-page SPCRMS lab report", DEFAULT_TEMPLATE,
+            )
+    except Exception:
+        pass
+    return DEFAULT_TEMPLATE
+
+
+def _render_pdf(html_str: str) -> bytes:
+    return WeasyHTML(string=html_str).write_pdf()
+
+
+# ── Endpoints ─────────────────────────────────────────────────────────────────
+
+@router.get("/template", response_class=PlainTextResponse)
+async def get_template_source(current_user: CurrentUser = Depends(require_role("admin"))):
+    """Return the raw Jinja2 HTML template stored in the DB."""
+    pool = await get_pool()
+    tpl = await _get_template(pool)
+    return PlainTextResponse(tpl, media_type="text/plain; charset=utf-8")
+
+
+@router.get("/template/preview", response_class=HTMLResponse)
+async def preview_template(current_user: CurrentUser = Depends(require_role("admin"))):
+    """Render the template with dummy data and return as HTML (browser-viewable)."""
+    pool = await get_pool()
+    tpl = await _get_template(pool)
+    dummy_ctx = {
+        "patient_name": "Demo Patient", "gender": "Female",
+        "date_of_birth": "1990-01-15", "patient_id": "0",
+        "test_name": "Echocardiogram", "test_type": "Cardiology",
+        "ordered_by_name": "Dr. Demo", "ordered_at": "2026-11-28",
+        "status": "Completed", "appointment_id": "0",
+        "result_value": "EF 48%, mild LV systolic dysfunction",
+        "unit": "", "reference_range": "> 55%",
+        "result_status": "Abnormal", "is_abnormal": True,
+        "entered_by_name": "Lab Tech Demo", "entered_at": "2026-11-28",
+        "images": [], "ecg_charts": [],
+        "generated_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+    }
+    env = Environment(loader=BaseLoader())
+    html = env.from_string(tpl).render(**dummy_ctx)
+    return HTMLResponse(html)
 
 
 @router.post("/generate/{investigation_id}", status_code=201)
@@ -352,7 +422,6 @@ async def generate_report(
     if not result:
         raise HTTPException(400, "No result recorded for this investigation")
 
-    # media linked to this appointment first, fall back to all patient media
     images = await pool.fetch(
         "SELECT image_id, image_data, metadata FROM medical_image WHERE patient_id=$1 AND appointment_id=$2",
         inv["patient_id"], inv["appointment_id"],
@@ -373,17 +442,17 @@ async def generate_report(
             inv["patient_id"],
         )
 
-    pdf_bytes = _build_pdf(
-        dict(inv), dict(result),
-        [dict(r) for r in images],
-        [dict(e) for e in ecgs],
-    )
+    tpl = await _get_template(pool)
+    ctx = _build_context(dict(inv), dict(result), [dict(r) for r in images], [dict(e) for e in ecgs])
+    env = Environment(loader=BaseLoader())
+    html = env.from_string(tpl).render(**ctx)
+    pdf_bytes = _render_pdf(html)
 
     meta_json = json.dumps({
-        "file_name": f"lab_report_{investigation_id}.pdf",
-        "mime_type": "application/pdf",
+        "file_name":       f"lab_report_{investigation_id}.pdf",
+        "mime_type":       "application/pdf",
         "file_size_bytes": len(pdf_bytes),
-        "generated_at": datetime.utcnow().isoformat(),
+        "generated_at":    datetime.utcnow().isoformat(),
     })
     doc = await pool.fetchrow(
         """INSERT INTO lab_report_document (investigation_id, doc_data, metadata)

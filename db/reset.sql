@@ -22,6 +22,7 @@ DROP VIEW IF EXISTS v_diagnosis_full                CASCADE;
 DROP VIEW IF EXISTS v_appointment_full              CASCADE;
 
 DROP TABLE IF EXISTS lab_report_document       CASCADE;
+DROP TABLE IF EXISTS report_template           CASCADE;
 DROP TABLE IF EXISTS ecg_audio_record          CASCADE;
 DROP TABLE IF EXISTS medical_image             CASCADE;
 DROP TABLE IF EXISTS notification              CASCADE;
@@ -196,6 +197,15 @@ CREATE INDEX idx_ecg_appointment                   ON ecg_audio_record(appointme
 CREATE INDEX idx_lab_doc_investigation             ON lab_report_document(investigation_id);
 CREATE INDEX idx_lab_doc_tsvector                  ON lab_report_document USING GIN(content_tsvector);
 
+CREATE TABLE report_template (
+    template_id  SERIAL PRIMARY KEY,
+    name         VARCHAR(100) NOT NULL DEFAULT 'Default',
+    description  TEXT,
+    html_content TEXT NOT NULL,
+    is_active    BOOLEAN DEFAULT TRUE,
+    created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
 
 -- =============================================================
 -- PART 3: SEED DATA
@@ -293,6 +303,10 @@ INSERT INTO notification (user_id, message, notification_type, is_read) VALUES
 (2,  'Lab results for Priya Sharma (CBC) have been entered.',                              'lab_result_available',  false),
 (10, 'Your Fasting Blood Sugar and HbA1c results are now available.',                     'lab_result_available',  false),
 (3,  'Lab results for Deepak Singh (FBS + HbA1c) have been entered.',                     'lab_result_available',  false);
+
+-- report_template seed — placeholder; Python upserts the real HTML on first use
+INSERT INTO report_template (name, description, html_content, is_active)
+VALUES ('Default', 'Standard 3-page SPCRMS lab report (HTML/Jinja2)', '__PENDING_PYTHON_SEED__', TRUE);
 
 
 -- =============================================================
