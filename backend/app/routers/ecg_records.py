@@ -1,9 +1,7 @@
 import csv
 import io
 import json
-import os
-import shutil
-import tempfile
+import struct
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -16,6 +14,47 @@ from app.models.ecg_record import ECGRecordOut
 router = APIRouter(prefix="/ecg-records", tags=["ecg-records"])
 
 _MAX_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def _parse_wfdb_header(hea_text: str):
+    """Parse WFDB .hea header. Returns (fs, n_samp, n_sigs, sig_names, gains, baselines)."""
+    lines = hea_text.strip().splitlines()
+    p0 = lines[0].split()
+    n_sigs, fs, n_samp = int(p0[1]), int(p0[2]), int(p0[3])
+    names, gains, baselines = [], [], []
+    for line in lines[1 : n_sigs + 1]:
+        p = line.split()
+        gain_field = p[2]
+        if "(" in gain_field:
+            g = float(gain_field.split("(")[0])
+            b = float(gain_field.split("(")[1].split(")")[0])
+        else:
+            g = float(gain_field.split("/")[0])
+            b = 0.0
+        gains.append(g)
+        baselines.append(b)
+        names.append(p[-1])
+    return fs, n_samp, n_sigs, names, gains, baselines
+
+
+def _wfdb_format16_to_csv(hea_bytes: bytes, dat_bytes: bytes):
+    """Convert WFDB format-16 record to time_ms,lead_II_mV CSV bytes."""
+    fs, n_samp, n_sigs, names, gains, baselines = _parse_wfdb_header(hea_bytes.decode())
+    # format 16 = little-endian int16, samples interleaved across signals
+    samples = struct.unpack(f"<{n_sigs * n_samp}h", dat_bytes)
+    lead_idx = names.index("II") if "II" in names else 0
+    gain = gains[lead_idx]
+    baseline = baselines[lead_idx]
+    interval_ms = 1000.0 / fs
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["time_ms", "lead_II_mV"])
+    for i in range(n_samp):
+        adc = samples[i * n_sigs + lead_idx]
+        mv = (adc - baseline) / gain
+        w.writerow([round(i * interval_ms, 2), round(mv, 4)])
+    duration_sec = round(n_samp / fs, 2)
+    return buf.getvalue().encode(), fs, duration_sec, names
 
 
 @router.post("/upload", response_model=ECGRecordOut, status_code=201)
@@ -74,11 +113,6 @@ async def upload_wfdb(
     dat_file: UploadFile = File(...),
     current_user: CurrentUser = Depends(require_role("admin", "lab_technician")),
 ):
-    try:
-        import wfdb
-    except ImportError:
-        raise HTTPException(500, "wfdb library not installed on server")
-
     if not (hea_file.filename or "").endswith(".hea"):
         raise HTTPException(400, "hea_file must be a .hea file")
     if not (dat_file.filename or "").endswith(".dat"):
@@ -89,39 +123,22 @@ async def upload_wfdb(
     if len(dat_data) > _MAX_BYTES:
         raise HTTPException(400, "DAT file exceeds 5 MB limit")
 
-    stem = hea_file.filename[:-4]
-    tmpdir = tempfile.mkdtemp()
     try:
-        with open(os.path.join(tmpdir, hea_file.filename), "wb") as f:
-            f.write(hea_data)
-        with open(os.path.join(tmpdir, dat_file.filename), "wb") as f:
-            f.write(dat_data)
-        rec = wfdb.rdrecord(os.path.join(tmpdir, stem))
-    finally:
-        shutil.rmtree(tmpdir)
+        csv_data, fs, duration_sec, sig_names = _wfdb_format16_to_csv(hea_data, dat_data)
+    except Exception as exc:
+        raise HTTPException(400, f"Failed to parse WFDB record: {exc}")
 
-    lead_index = rec.sig_name.index("II") if "II" in rec.sig_name else 0
-    lead2 = rec.p_signal[:, lead_index]
-    interval_ms = 1000.0 / rec.fs
-    duration_sec = round(rec.sig_len / rec.fs, 2)
-
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["time_ms", "lead_II_mV"])
-    for i, v in enumerate(lead2):
-        w.writerow([round(i * interval_ms, 2), round(float(v), 4)])
-    csv_data = buf.getvalue().encode()
-
+    stem = hea_file.filename[:-4]
     meta = {
         "file_name": stem + "_lead2.csv",
         "mime_type": "text/csv",
         "file_size_bytes": len(csv_data),
-        "sample_rate": rec.fs,
+        "sample_rate": fs,
         "duration_sec": duration_sec,
         "lead_count": 1,
         "source": "PhysioNet WFDB",
         "original_file": hea_file.filename,
-        "leads_available": rec.sig_name,
+        "leads_available": sig_names,
     }
     pool = await get_pool()
     if not await pool.fetchval("SELECT 1 FROM patient WHERE patient_id = $1", patient_id):

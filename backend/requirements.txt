@@ -7,4 +7,3 @@ bcrypt==3.2.2
 pydantic[email]==2.7.1
 python-multipart==0.0.9
 python-dotenv==1.0.1
-wfdb==4.1.2
