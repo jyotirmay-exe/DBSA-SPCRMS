@@ -171,8 +171,8 @@ def _build_pdf(inv: dict, result: dict, images: list, ecgs: list) -> bytes:
                 Paragraph(f'Date: {str(result.get("entered_at", ""))[:10]}', small_s), "",
             ],
             [
-                HRFlowable(width="6cm", thickness=0.5, color=_SLATE), "",
-                HRFlowable(width="6cm", thickness=0.5, color=_SLATE), "",
+                HRFlowable(width="100%", thickness=0.5, color=_SLATE), "",
+                HRFlowable(width="100%", thickness=0.5, color=_SLATE), "",
             ],
             [Paragraph("Signature", label_s), "", Paragraph("Signature", label_s), ""],
         ],
